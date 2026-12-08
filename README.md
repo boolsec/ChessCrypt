@@ -6,7 +6,7 @@ Built purely for fun as a weekend cryptographic experiment — zero external dep
 
 
 
-## **🌐 Live Demo: https://boolsec.github.io/ChessCrypt/**
+### **🌐 Live Demo: https://boolsec.github.io/ChessCrypt/**
 
 
 
