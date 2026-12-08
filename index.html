@@ -337,7 +337,6 @@
       el.className = "status " + type;
     }
 
-Use code with caution.
 async function deriveKeys(password, saltBytes) {
 const enc = new TextEncoder();
 const keyMaterial = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
@@ -349,10 +348,12 @@ keyMaterial,
 const full = new Uint8Array(bits);
 return { encKey: full.slice(0, 32), macKey: full.slice(32, 64) };
 }
+
 async function sha256(bytes) {
 const buf = await crypto.subtle.digest("SHA-256", bytes);
 return new Uint8Array(buf);
 }
+
 async function generateKeystream(encKey, length) {
 const out = new Uint8Array(length);
 let offset = 0;
@@ -370,15 +371,18 @@ counter += 1n;
 }
 return out;
 }
+
 async function computeHmac(macKey, data) {
 const key = await crypto.subtle.importKey("raw", macKey, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
 const sig = await crypto.subtle.sign("HMAC", key, data);
 return new Uint8Array(sig).slice(0, MAC_SIZE);
 }
+
 async function getMoveTable(seedBytes) {
 const pool = ALL_UCI_MOVES.slice();
 let state = await sha256(seedBytes);
 let stateIdx = 0;
+
 const nextUint32 = async () => {
 if (stateIdx + 4 > 32) {
 state = await sha256(state);
@@ -388,6 +392,7 @@ const val = ((state[stateIdx] << 24) | (state[stateIdx + 1] << 16) | (state[stat
 stateIdx += 4;
 return val;
 };
+
 for (let i = pool.length - 1; i > 0; i--) {
 const r = await nextUint32();
 const j = r % (i + 1);
@@ -395,27 +400,34 @@ const j = r % (i + 1);
 }
 return pool.slice(0, 256);
 }
+
 async function encryptText(text, password, format) {
 const enc = new TextEncoder();
 const data = enc.encode(text);
 const salt = crypto.getRandomValues(new Uint8Array(SALT_SIZE));
+
 const { encKey: headerKey } = await deriveKeys(password, enc.encode("chesscrypt_salt_header"));
 const { encKey, macKey } = await deriveKeys(password, salt);
+
 const keystream = await generateKeystream(encKey, data.length);
 const ciphertext = new Uint8Array(data.length);
 for (let i = 0; i < data.length; i++) ciphertext[i] = data[i] ^ keystream[i];
+
 const macInput = new Uint8Array(SALT_SIZE + ciphertext.length);
 macInput.set(salt, 0);
 macInput.set(ciphertext, SALT_SIZE);
 const macTag = await computeHmac(macKey, macInput);
+
 const headerTable = await getMoveTable(headerKey);
 const bodyTable = await getMoveTable(encKey);
-const moves = [];
+
+const moves = new Array();
 for (const b of salt) moves.push(headerTable[b]);
 for (const b of ciphertext) moves.push(bodyTable[b]);
 for (const b of macTag) moves.push(bodyTable[b]);
+
 if (format === "pgn") {
-const turns = [];
+const turns = new Array();
 for (let i = 0; i < moves.length; i += 2) {
 turns.push(${Math.floor(i / 2) + 1}. ${moves.slice(i, i + 2).join(" ")});
 }
@@ -423,50 +435,63 @@ return turns.join(" ");
 }
 return format === "compact" ? moves.join("") : moves.join(" ");
 }
+
 async function decryptText(cipherText, password) {
 const clean = cipherText.replace(/\b\d+./g, "").replace(/\s+/g, "");
 if (clean.length % 4 !== 0) throw new Error("Некорректная длина шифртекста (должно быть кратно 4 символам).");
-const moves = [];
+
+const moves = new Array();
 for (let i = 0; i < clean.length; i += 4) moves.push(clean.slice(i, i + 4));
 if (moves.length < SALT_SIZE + MAC_SIZE) throw new Error("Партия слишком короткая или повреждена.");
+
 const enc = new TextEncoder();
 const { encKey: headerKey } = await deriveKeys(password, enc.encode("chesscrypt_salt_header"));
 const headerTable = await getMoveTable(headerKey);
 const headerRev = new Map(headerTable.map((m, idx) => [m, idx]));
+
 const salt = new Uint8Array(SALT_SIZE);
 for (let i = 0; i < SALT_SIZE; i++) {
 const val = headerRev.get(moves[i]);
 if (val === undefined) throw new Error("Неверный пароль или поврежденный заголовок партии.");
 salt[i] = val;
 }
+
 const { encKey, macKey } = await deriveKeys(password, salt);
 const bodyTable = await getMoveTable(encKey);
 const bodyRev = new Map(bodyTable.map((m, idx) => [m, idx]));
+
 const bodyBytes = new Uint8Array(moves.length - SALT_SIZE);
 for (let i = SALT_SIZE; i < moves.length; i++) {
 const val = bodyRev.get(moves[i]);
 if (val === undefined) throw new Error("Неверный пароль или неизвестный ход в партии.");
 bodyBytes[i - SALT_SIZE] = val;
 }
+
 const ciphertext = bodyBytes.slice(0, bodyBytes.length - MAC_SIZE);
 const receivedMac = bodyBytes.slice(bodyBytes.length - MAC_SIZE);
+
 const macInput = new Uint8Array(SALT_SIZE + ciphertext.length);
 macInput.set(salt, 0);
 macInput.set(ciphertext, SALT_SIZE);
 const expectedMac = await computeHmac(macKey, macInput);
+
 let diff = 0;
 for (let i = 0; i < MAC_SIZE; i++) diff |= receivedMac[i] ^ expectedMac[i];
 if (diff !== 0) throw new Error("Ошибка целостности (HMAC): неверный пароль или данные изменены!");
+
 const keystream = await generateKeystream(encKey, ciphertext.length);
 const plaintext = new Uint8Array(ciphertext.length);
 for (let i = 0; i < ciphertext.length; i++) plaintext[i] = ciphertext[i] ^ keystream[i];
+
 return new TextDecoder().decode(plaintext);
 }
+
 async function runAction() {
 const password = document.getElementById("password").value;
 const input = document.getElementById("input-text").value;
 if (!password) return setStatus("Введите или сгенерируйте пароль!", "error");
 if (!input) return setStatus("Поле ввода не должно быть пустым!", "error");
+
 setStatus("Вычисление (PBKDF2 100k итераций)...", "");
 try {
 if (mode === "encode") {
@@ -483,6 +508,7 @@ setStatus("Успешно расшифровано! Подпись HMAC сошл
 setStatus(e.message, "error");
 }
 }
+
 function copyResult() {
 const out = document.getElementById("output-text");
 if (!out.value) return;
