@@ -7,14 +7,15 @@ ChessCrypt v1.0 — криптографический CLI-энкодер, пр�
 import argparse
 import hashlib
 import hmac
+import re
 import secrets
 import sys
 from pathlib import Path
 
 FILES = "abcdefgh"
 RANKS = "12345678"
-SALT_SIZE = 16  # 4 байта = 4 первых хода (случайная соль)
-MAC_SIZE = 32   # 4 байта = 4 финальных хода (контроль целостности)
+SALT_SIZE = 16  # 16 байтов = 16 первых ходов (случайная соль)
+MAC_SIZE = 32   # 32 байта = 32 финальных хода (контроль целостности)
 
 def generate_valid_uci_moves() -> list[str]:
     """Генерирует все геометрически легальные ходы на шахматной доске 8x8 (1456 вариантов)."""
@@ -91,7 +92,8 @@ def encrypt_bytes(data: bytes, password: str, compact: bool = False) -> str:
 
 def decrypt_bytes(cipher_text: str, password: str) -> bytes:
     """Проверяет целостность шахматной партии и расшифровывает исходные байты."""
-    clean = "".join(cipher_text.split())
+    clean = re.sub(r"\b\d+\.\s*", " ", cipher_text)
+    clean = re.sub(r"[^a-h1-8]", "", clean.lower())
     if len(clean) % 4 != 0:
         raise ValueError("Некорректная длина шифртекста: число символов должно быть кратно 4.")
 
