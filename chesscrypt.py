@@ -7,15 +7,14 @@ ChessCrypt v1.0 — криптографический CLI-энкодер, пр�
 import argparse
 import hashlib
 import hmac
-import random
 import secrets
 import sys
 from pathlib import Path
 
 FILES = "abcdefgh"
 RANKS = "12345678"
-SALT_SIZE = 4  # 4 байта = 4 первых хода (случайная соль)
-MAC_SIZE = 4   # 4 байта = 4 финальных хода (контроль целостности)
+SALT_SIZE = 16  # 4 байта = 4 первых хода (случайная соль)
+MAC_SIZE = 32   # 4 байта = 4 финальных хода (контроль целостности)
 
 def generate_valid_uci_moves() -> list[str]:
     """Генерирует все геометрически легальные ходы на шахматной доске 8x8 (1456 вариантов)."""
@@ -56,9 +55,25 @@ def generate_keystream(enc_key: bytes, length: int) -> bytes:
     return bytes(stream[:length])
 
 def get_move_table(seed_bytes: bytes) -> list[str]:
-    """Выбирает и перемешивает 256 уникальных UCI-ходов на основе переданного ключа."""
+    """Выбирает и перемешивает 256 уникальных UCI-ходов (100% совместимо с Web UI)."""
     pool = ALL_UCI_MOVES.copy()
-    random.Random(seed_bytes).shuffle(pool)
+    state = hashlib.sha256(seed_bytes).digest()
+    state_idx = 0
+
+    def next_uint32() -> int:
+        nonlocal state, state_idx
+        if state_idx + 4 > 32:
+            state = hashlib.sha256(state).digest()
+            state_idx = 0
+        val = int.from_bytes(state[state_idx : state_idx + 4], "big")
+        state_idx += 4
+        return val
+
+    for i in range(len(pool) - 1, 0, -1):
+        r = next_uint32()
+        j = r % (i + 1)
+        pool[i], pool[j] = pool[j], pool[i]
+
     return pool[:256]
 
 def encrypt_bytes(data: bytes, password: str, compact: bool = False) -> str:
