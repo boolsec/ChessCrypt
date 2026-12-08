@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-ChessCrypt v1.0 — криптографический CLI-энкодер, превращающий данные в шахматные ходы (UCI).
-Схема: PBKDF2-HMAC-SHA256 + SHA256-CTR + Encrypt-then-MAC + динамический маппинг в 256 UCI-ходов.
+ChessCrypt v1.2 — криптографический CLI-энкодер, превращающий данные в шахматные ходы (UCI).
+Схема: PBKDF2-HMAC-SHA256 + SHA256-CTR + Encrypt-then-MAC + SHA256-Shuffle (100% совместимо с Web UI).
 """
 
 import argparse
@@ -14,11 +14,10 @@ from pathlib import Path
 
 FILES = "abcdefgh"
 RANKS = "12345678"
-SALT_SIZE = 16  # 16 байтов = 16 первых ходов (случайная соль)
-MAC_SIZE = 32   # 32 байта = 32 финальных хода (контроль целостности)
+SALT_SIZE = 16
+MAC_SIZE = 32
 
 def generate_valid_uci_moves() -> list[str]:
-    """Генерирует все геометрически легальные ходы на шахматной доске 8x8 (1456 вариантов)."""
     moves = set()
     for f1 in range(8):
         for r1 in range(8):
@@ -35,7 +34,6 @@ def generate_valid_uci_moves() -> list[str]:
 ALL_UCI_MOVES = generate_valid_uci_moves()
 
 def derive_keys(password: str, salt: bytes) -> tuple[bytes, bytes]:
-    """Вырабатывает независимые ключи шифрования и аутентификации через PBKDF2."""
     dk = hashlib.pbkdf2_hmac(
         "sha256",
         password.encode("utf-8"),
@@ -46,7 +44,6 @@ def derive_keys(password: str, salt: bytes) -> tuple[bytes, bytes]:
     return dk[:32], dk[32:]
 
 def generate_keystream(enc_key: bytes, length: int) -> bytes:
-    """Генерирует криптографическую гамму заданной длины (CTR-режим на базе SHA-256)."""
     stream = bytearray()
     counter = 0
     while len(stream) < length:
@@ -56,6 +53,7 @@ def generate_keystream(enc_key: bytes, length: int) -> bytes:
     return bytes(stream[:length])
 
 def get_move_table(seed_bytes: bytes) -> list[str]:
+    """Детерминированное перемешивание на SHA-256 (идентично JS-версии в index.html)."""
     pool = ALL_UCI_MOVES.copy()
     state = hashlib.sha256(seed_bytes).digest()
     state_idx = 0
@@ -65,17 +63,26 @@ def get_move_table(seed_bytes: bytes) -> list[str]:
         if state_idx + 4 > 32:
             state = hashlib.sha256(state).digest()
             state_idx = 0
-        value = int.from_bytes(state[state_idx:state_idx + 4], "big")
+        val = int.from_bytes(state[state_idx : state_idx + 4], "big")
         state_idx += 4
-        return value
+        return val
 
     for i in range(len(pool) - 1, 0, -1):
-        j = next_uint32() % (i + 1)
+        r = next_uint32()
+        j = r % (i + 1)
         pool[i], pool[j] = pool[j], pool[i]
 
     return pool[:256]
-def encrypt_bytes(data: bytes, password: str, compact: bool = False) -> str:
-    """Шифрует произвольные байты и возвращает строку шахматных ходов."""
+
+def format_numbered_moves(moves: list[str]) -> str:
+    turns = []
+    for idx in range(0, len(moves), 2):
+        turn_num = (idx // 2) + 1
+        pair = " ".join(moves[idx : idx + 2])
+        turns.append(f"{turn_num}. {pair}")
+    return " ".join(turns)
+
+def encrypt_bytes(data: bytes, password: str, compact: bool = False, numbered: bool = False) -> str:
     salt = secrets.token_bytes(SALT_SIZE)
     header_key, _ = derive_keys(password, b"chesscrypt_salt_header")
     enc_key, mac_key = derive_keys(password, salt)
@@ -88,20 +95,22 @@ def encrypt_bytes(data: bytes, password: str, compact: bool = False) -> str:
     body_table = get_move_table(enc_key)
 
     moves = [header_table[b] for b in salt] + [body_table[b] for b in (ciphertext + mac_tag)]
+
+    if numbered:
+        return format_numbered_moves(moves)
     return "".join(moves) if compact else " ".join(moves)
 
 def decrypt_bytes(cipher_text: str, password: str) -> bytes:
-    """Проверяет целостность шахматной партии и расшифровывает исходные байты."""
-    clean = re.sub(r"\b\d+\.\s*", " ", cipher_text)
-    clean = re.sub(r"[^a-h1-8]", "", clean.lower())
+    without_numbers = re.sub(r"\b\d+\.", "", cipher_text)
+    clean = "".join(without_numbers.split())
+
     if len(clean) % 4 != 0:
-        raise ValueError("Некорректная длина шифртекста: число символов должно быть кратно 4.")
+        raise ValueError("Некорректная длина шифртекста: число символов ходов должно быть кратно 4.")
 
     moves = [clean[i : i + 4] for i in range(0, len(clean), 4)]
     if len(moves) < SALT_SIZE + MAC_SIZE:
         raise ValueError("Шифртекст поврежден или слишком короткий.")
 
-    # 1. Извлекаем соль из первых 4 ходов
     header_key, _ = derive_keys(password, b"chesscrypt_salt_header")
     header_reverse = {m: idx for idx, m in enumerate(get_move_table(header_key))}
     try:
@@ -109,7 +118,6 @@ def decrypt_bytes(cipher_text: str, password: str) -> bytes:
     except KeyError as e:
         raise ValueError(f"Неверный пароль или поврежденный заголовок партии (ход {e}).")
 
-    # 2. Восстанавливаем ключи и проверяем целостность (HMAC) до расшифровки
     enc_key, mac_key = derive_keys(password, salt)
     body_reverse = {m: idx for idx, m in enumerate(get_move_table(enc_key))}
     try:
@@ -123,7 +131,6 @@ def decrypt_bytes(cipher_text: str, password: str) -> bytes:
     if not hmac.compare_digest(received_mac, expected_mac):
         raise ValueError("Ошибка целостности (HMAC): неверный пароль или данные были изменены!")
 
-    # 3. Расшифровываем данные
     keystream = generate_keystream(enc_key, len(ciphertext))
     return bytes(c ^ k for c, k in zip(ciphertext, keystream))
 
@@ -134,16 +141,17 @@ def main() -> None:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    # Команда encode
     enc_parser = subparsers.add_parser("encode", help="Зашифровать текст, файл или stdin в шахматные ходы")
     enc_parser.add_argument("-p", "--password", required=True, help="Секретный пароль")
     enc_group = enc_parser.add_mutually_exclusive_group(required=False)
     enc_group.add_argument("-t", "--text", help="Текст для шифрования")
     enc_group.add_argument("-i", "--input", type=Path, help="Путь к входному файлу")
     enc_parser.add_argument("-o", "--output", type=Path, help="Путь для сохранения результата")
-    enc_parser.add_argument("--compact", action="store_true", help="Вывод без пробелов (e2e4g8f6...)")
 
-    # Команда decode
+    fmt_group = enc_parser.add_mutually_exclusive_group(required=False)
+    fmt_group.add_argument("--compact", action="store_true", help="Вывод без пробелов")
+    fmt_group.add_argument("--pgn", action="store_true", help="Стилизация под запись партии")
+
     dec_parser = subparsers.add_parser("decode", help="Расшифровать шахматные ходы обратно")
     dec_parser.add_argument("-p", "--password", required=True, help="Секретный пароль")
     dec_group = dec_parser.add_mutually_exclusive_group(required=False)
@@ -164,7 +172,7 @@ def main() -> None:
             else:
                 raise ValueError("Укажите источник данных через -t, -i или передайте через stdin.")
 
-            result = encrypt_bytes(raw_data, args.password, compact=args.compact)
+            result = encrypt_bytes(raw_data, args.password, compact=args.compact, numbered=args.pgn)
             if args.output:
                 args.output.write_text(result, encoding="utf-8")
                 print(f"[+] Зашифровано и сохранено в {args.output}")
