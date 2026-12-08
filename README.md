@@ -1,4 +1,4 @@
-# ♟ ChessCrypt `1.2`
+# ♟ ChessCrypt `1.2.1`
 
 A lightweight CLI tool that converts text or binary data into UCI chess move sequences. Built as a zero-dependency Python weekend project.
 
