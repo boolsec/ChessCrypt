@@ -55,7 +55,6 @@ def generate_keystream(enc_key: bytes, length: int) -> bytes:
     return bytes(stream[:length])
 
 def get_move_table(seed_bytes: bytes) -> list[str]:
-    """Выбирает и перемешивает 256 уникальных UCI-ходов (100% совместимо с Web UI)."""
     pool = ALL_UCI_MOVES.copy()
     state = hashlib.sha256(seed_bytes).digest()
     state_idx = 0
@@ -65,17 +64,15 @@ def get_move_table(seed_bytes: bytes) -> list[str]:
         if state_idx + 4 > 32:
             state = hashlib.sha256(state).digest()
             state_idx = 0
-        val = int.from_bytes(state[state_idx : state_idx + 4], "big")
+        value = int.from_bytes(state[state_idx:state_idx + 4], "big")
         state_idx += 4
-        return val
+        return value
 
     for i in range(len(pool) - 1, 0, -1):
-        r = next_uint32()
-        j = r % (i + 1)
+        j = next_uint32() % (i + 1)
         pool[i], pool[j] = pool[j], pool[i]
 
     return pool[:256]
-
 def encrypt_bytes(data: bytes, password: str, compact: bool = False) -> str:
     """Шифрует произвольные байты и возвращает строку шахматных ходов."""
     salt = secrets.token_bytes(SALT_SIZE)
