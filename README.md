@@ -2,7 +2,7 @@
 
 A lightweight CLI tool that converts text or binary data into UCI chess move sequences. Built as a zero-dependency Python weekend project.
 
-### **🌐 Live Demo: https://github.io**
+### **🌐 Live Demo: https://boolsec.github.io/ChessCrypt/**
 
 ## 💡 How It Works
 Bytes (`0–255`) are mapped to valid chess moves using a symmetric cryptographic pipeline:
