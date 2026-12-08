@@ -4,6 +4,9 @@ A lightweight CLI tool that turns arbitrary text, subnet masks, or binary files 
 
 Built purely for fun as a weekend cryptographic experiment — zero external dependencies, just Python's standard library.
 
+## **🌐 Live Demo: https://boolsec.github.io/ChessCrypt/**
+
+
 ## 💡 How It Works
 
 Instead of boring Base64 or hex strings, every single byte (`0–255`) is mapped to a unique, geometrically valid chess move on an `8x8` board (selected from 1,792 possible piece moves).
