@@ -2,6 +2,13 @@
 
 All notable changes to **ChessCrypt** will be documented in this file.
 
+## - 2026-12-09 `v1.2.1`
+### Added
+- **Changelog.md was added to the **ChessCrypt** **
+
+### Changed
+- **Minor issue regarding the chessboard figure having a same color**
+
 ## - 2026-12-09 `v1.2`
 ### Added
 - **PGN-style formatting (`--pgn`):** Added move numbering (`1. e2e4 g8f6...`) for more realistic chess game output, with automatic cleanup during decryption.
